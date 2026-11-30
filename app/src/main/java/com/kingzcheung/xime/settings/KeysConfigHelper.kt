@@ -141,6 +141,45 @@ data class KeyboardShadowConfig(
 )
 
 /**
+ * 液态玻璃配置，从 xime.yaml keyboard.glass 加载（Android 12+）。
+ *
+ * 窗口模糊只覆盖窗口边界内的背后内容，所以开玻璃时输入法窗口会被压到键盘高度；
+ * 系统关闭窗口模糊（省电模式/开发者选项/机型不支持）时整体退回不透明。
+ */
+data class KeyboardGlassConfig(
+    /** 键盘底板（键盘 background 段） */
+    val background: GlassBackgroundConfig = GlassBackgroundConfig(),
+    /** 键帽（并入键盘 key 段） */
+    val key: GlassKeyConfig = GlassKeyConfig(),
+)
+
+/** 键盘底板：整块键盘的底（默认 100 / 0 = 保持主题原样） */
+data class GlassBackgroundConfig(
+    /** 底板最终不透明度（%，亮色主题）；对主题的纯色/渐变/图片底一律生效 */
+    val alpha: Int = 100,
+    /** 底板不透明度（%，深色主题）；未配置时沿用 [alpha] */
+    val alphaDark: Int = alpha,
+    /** 窗口模糊半径（px，0-150）；0 = 不申请窗口模糊 */
+    val blurRadius: Int = 0,
+    /** 键盘底板顶部两角的圆角（dp，0 = 直角）；底部贴着屏幕边，不做圆角 */
+    val cornerRadius: Int = 0,
+) {
+    fun alphaFor(isDark: Boolean): Int = if (isDark) alphaDark else alpha
+}
+
+/** 键帽：每个按键的面（默认 100 / 0 = 保持颜色配置原样） */
+data class GlassKeyConfig(
+    /** 键帽不透明度上限（%，亮色主题） */
+    val alpha: Int = 100,
+    /** 键帽不透明度上限（%，深色主题）；未配置时沿用 [alpha] */
+    val alphaDark: Int = alpha,
+    /** 高光边强度（0-1）；0 = 不画 */
+    val rim: Float = 0f,
+) {
+    fun alphaFor(isDark: Boolean): Int = if (isDark) alphaDark else alpha
+}
+
+/**
  * 单个键盘的间距覆盖配置。
  */
 data class KeyboardSpacingConfig(
@@ -364,6 +403,7 @@ private fun parseKeyAction(
         var iconName = ""
         var action: GestureAction? = defaultAction
         var explicitAction = false
+        var literalComposition = false
         var value = ""
         var display = "key"
         var bubble = true
@@ -391,6 +431,7 @@ private fun parseKeyAction(
                     }
                 }
                 "value" -> (v as? YamlScalar)?.content?.let { value = it }
+                "composition" -> literalComposition = (v as? YamlScalar)?.content == "literal"
                 "display" -> (v as? YamlScalar)?.content?.let { display = it }
                 "bubble" -> bubble = (v as? YamlScalar)?.content?.toBooleanStrictOrNull() ?: true
                 // 图标名：`icon: mic` 与历史写法 `label: "@mic"` 等价
@@ -401,6 +442,12 @@ private fun parseKeyAction(
         val iconFromLabel = if (label.startsWith("@")) label.removePrefix("@") else ""
         val icon = iconName.ifEmpty { iconFromLabel }
         val cleanLabel = if (iconFromLabel.isNotEmpty()) "" else label
+        val commitValue = value.ifEmpty { cleanLabel }
+        if (explicitAction && action == GestureAction.COMMIT && literalComposition &&
+            commitValue.length == 1 && commitValue[0] in '0'..'9'
+        ) {
+            action = GestureAction.COMMIT_LITERAL_DIGIT
+        }
         return KeyAction(
             action = action,
             value = value,
@@ -643,6 +690,24 @@ internal data class KeyboardColorsPartial(
     val candidateTextColorDark: Long? = null,
 )
 
+internal data class GlassBackgroundPartial(
+    val alpha: Int? = null,
+    val alphaDark: Int? = null,
+    val blurRadius: Int? = null,
+    val cornerRadius: Int? = null,
+)
+
+internal data class GlassKeyPartial(
+    val alpha: Int? = null,
+    val alphaDark: Int? = null,
+    val rim: Float? = null,
+)
+
+internal data class KeyboardGlassPartial(
+    val background: GlassBackgroundPartial? = null,
+    val key: GlassKeyPartial? = null,
+)
+
 internal data class KeyboardShadowPartial(
     val enabled: Boolean? = null,
     val elevation: Int? = null,
@@ -836,6 +901,7 @@ object KeysConfigHelper {
     
     // 键盘阴影配置缓存
     private var keyboardShadowConfig: KeyboardShadowConfig = KeyboardShadowConfig()
+    private var keyboardGlassConfig: KeyboardGlassConfig = KeyboardGlassConfig()
 
     // 键盘按键配置缓存
     private var keyboardKeyConfig: KeyboardKeyConfig = KeyboardKeyConfig()
@@ -1039,9 +1105,24 @@ object KeysConfigHelper {
     
     private var mergedConfigCache: XimeConfig? = null
     private var mergedConfigVersion = 0
-    
+
+    /** 配置是否已在本进程内完整装载；供启动路径避免重复同步解析。 */
+    @Volatile
+    private var configLoaded = false
+
+    fun isConfigLoaded(): Boolean = configLoaded
+
+    /** 启动预热：已装载时立即返回；未装载时同步装载（调用方应放在后台线程）。 */
+    @Synchronized
+    fun ensureConfigLoaded(context: Context): KeysConfig {
+        if (configLoaded) return config
+        return loadConfig(context)
+    }
+
+    @Synchronized
     fun loadConfig(context: Context): KeysConfig {
-        loadXimeConfig(context)
+        configLoaded = false
+        if (loadXimeConfig(context)) configLoaded = true
         config = config.copy(
             swipeUp = getDefaultSwipeUp(),
             swipeDownEnglish = getDefaultSwipeDownEnglish()
@@ -1107,14 +1188,14 @@ object KeysConfigHelper {
         }
     }
 
-    private fun loadXimeConfig(context: Context) {
+    private fun loadXimeConfig(context: Context): Boolean {
         val customFile = File(context.filesDir, "rime/$XIME_CUSTOM_CONFIG_FILE")
         val customStamp = if (customFile.exists()) {
             customFile.lastModified() to customFile.length()
         } else {
             0L to 0L
         }
-        if (_loadedCustomStamp == customStamp) return
+        if (_loadedCustomStamp == customStamp) return true
         _loadedCustomStamp = customStamp
         // 新一轮装载：丢掉上一轮的文本/解析树，确保读到的是当前资产与当前 custom 配置
         assetTextCache.clear()
@@ -1128,6 +1209,7 @@ object KeysConfigHelper {
             keyboardColorsConfig = parseKeyboardColorsFromAssets(context)
             // 键盘阴影（从原始 YAML 手动解析）
             keyboardShadowConfig = parseKeyboardShadowFromAssets(context)
+            keyboardGlassConfig = parseKeyboardGlassFromAssets(context)
             // 键盘按键（从原始 YAML 手动解析）
             keyboardKeyConfig = parseKeyboardKeyFromAssets(context)
             // 字体配置（从原始 YAML 手动解析）
@@ -1227,9 +1309,11 @@ object KeysConfigHelper {
                 Log.w(TAG, "Config requires app_version $constraint, current is ${BuildConfig.VERSION_NAME}")
             }
             _configVersion.value++
+            return true
         } catch (e: Exception) {
             _loadedCustomStamp = null
             Log.w(TAG, "Failed to load xime config", e)
+            return false
         }
     }
 
@@ -1391,6 +1475,92 @@ object KeysConfigHelper {
             elevation = tiered(custom?.elevation, builtIn?.elevation, 1),
             shapeRadius = tiered(custom?.shapeRadius, builtIn?.shapeRadius, 8),
         )
+
+    private fun parseKeyboardGlassFromAssets(context: Context): KeyboardGlassConfig {
+        val builtIn = readAssetText(context, XIME_CONFIG_FILE)?.let { parseKeyboardGlassYamlText(it) }
+        val custom = readCustomText(context)?.let { parseKeyboardGlassYamlText(it) }
+        return mergeGlassConfigs(custom, builtIn)
+    }
+
+    /** 字段级 fallback：custom → builtIn → 代码默认值（默认值等于「没有玻璃」）。 */
+    internal fun mergeGlassConfigs(custom: KeyboardGlassPartial?, builtIn: KeyboardGlassPartial?): KeyboardGlassConfig {
+        val defaults = KeyboardGlassConfig()
+        val cb = custom?.background
+        val bb = builtIn?.background
+        val ck = custom?.key
+        val bk = builtIn?.key
+        return KeyboardGlassConfig(
+            background = GlassBackgroundConfig(
+                alpha = tiered(cb?.alpha, bb?.alpha, defaults.background.alpha).coerceIn(10, 100),
+                alphaDark = tiered(
+                    cb?.alphaDark, bb?.alphaDark,
+                    tiered(cb?.alpha, bb?.alpha, defaults.background.alpha),
+                ).coerceIn(10, 100),
+                blurRadius = tiered(cb?.blurRadius, bb?.blurRadius, defaults.background.blurRadius).coerceIn(0, 150),
+                cornerRadius = tiered(cb?.cornerRadius, bb?.cornerRadius, defaults.background.cornerRadius)
+                    .coerceIn(0, 96),
+            ),
+            key = GlassKeyConfig(
+                alpha = tiered(ck?.alpha, bk?.alpha, defaults.key.alpha).coerceIn(10, 100),
+                alphaDark = tiered(
+                    ck?.alphaDark, bk?.alphaDark,
+                    tiered(ck?.alpha, bk?.alpha, defaults.key.alpha),
+                ).coerceIn(10, 100),
+                rim = tiered(ck?.rim, bk?.rim, defaults.key.rim).coerceIn(0f, 1f),
+            ),
+        )
+    }
+
+    /**
+     * 从 YAML 文本提取玻璃参数：
+     * - 底板：`keyboard.background.{alpha, blur_radius}`
+     * - 键帽：`keyboard.key.{alpha, rim}`（与 corner_radius 等同一段）
+     */
+    internal fun parseKeyboardGlassYamlText(yamlText: String): KeyboardGlassPartial? {
+        return try {
+            val root = cachedYamlNode(yamlText) as? YamlMap ?: return null
+            val keyboardNode = root.opt<YamlMap>("keyboard") ?: return null
+            var background: GlassBackgroundPartial? = null
+            keyboardNode.opt<YamlMap>("background")?.let { node ->
+                var alpha: Int? = null
+                var alphaDark: Int? = null
+                var blur: Int? = null
+                var corner: Int? = null
+                for ((k, v) in node.entries) {
+                    val field = (k as? YamlScalar)?.content ?: continue
+                    val value = (v as? YamlScalar)?.content ?: continue
+                    when (field) {
+                        "alpha" -> alpha = value.toIntOrNull()
+                        "alpha_dark" -> alphaDark = value.toIntOrNull()
+                        "blur_radius" -> blur = value.toIntOrNull()
+                        "corner_radius" -> corner = value.toIntOrNull()
+                    }
+                }
+                background = GlassBackgroundPartial(alpha, alphaDark, blur, corner)
+            }
+            var key: GlassKeyPartial? = null
+            keyboardNode.opt<YamlMap>("key")?.let { node ->
+                var alpha: Int? = null
+                var alphaDark: Int? = null
+                var rim: Float? = null
+                for ((k, v) in node.entries) {
+                    val field = (k as? YamlScalar)?.content ?: continue
+                    val value = (v as? YamlScalar)?.content ?: continue
+                    when (field) {
+                        "alpha" -> alpha = value.toIntOrNull()
+                        "alpha_dark" -> alphaDark = value.toIntOrNull()
+                        "rim" -> rim = value.toFloatOrNull()
+                    }
+                }
+                key = GlassKeyPartial(alpha, alphaDark, rim)
+            }
+            if (background == null && key == null) return null
+            KeyboardGlassPartial(background, key)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse keyboard glass params", e)
+            null
+        }
+    }
 
     /** 从 YAML 文本中提取 keyboard.shadow 段（仅显式字段非 null）。 */
     internal fun parseKeyboardShadowYamlText(yamlText: String): KeyboardShadowPartial? {
@@ -2390,6 +2560,30 @@ object KeysConfigHelper {
     /** 获取键盘颜色配置（从 xime.yaml keyboard.colors 加载）。 */
     fun getKeyboardColors(): KeyboardColorsConfig = keyboardColorsConfig
 
+    /** 获取液态玻璃配置（从 xime.yaml keyboard.background / keyboard.key 加载）。 */
+    fun getKeyboardGlass(): KeyboardGlassConfig = keyboardGlassConfig
+
+    /**
+     * 按文件时间戳热重载玻璃配置。
+     *
+     * 全量 [loadConfig] 要解析整份 YAML（真机约 1.8s），不能每次按键都跑；
+     * 而玻璃是"改 xime.custom.yaml 就想立刻看到"的参数，所以只重解析这一小段。
+     * 文件没变（mtime+size 相同）时直接返回。
+     */
+    fun refreshGlassConfig(context: Context) {
+        val customFile = File(context.filesDir, "rime/$XIME_CUSTOM_CONFIG_FILE")
+        val stamp = if (customFile.exists()) {
+            customFile.lastModified() to customFile.length()
+        } else {
+            0L to 0L
+        }
+        if (_glassConfigStamp == stamp) return
+        _glassConfigStamp = stamp
+        keyboardGlassConfig = parseKeyboardGlassFromAssets(context)
+    }
+
+    private var _glassConfigStamp: Pair<Long, Long>? = null
+
     /** 获取键盘阴影配置（从 xime.yaml keyboard.shadow 加载）。 */
     fun getKeyboardShadow(): KeyboardShadowConfig = keyboardShadowConfig
 
@@ -2465,6 +2659,31 @@ object KeysConfigHelper {
         val label = config[key.lowercase()]?.tap?.label
         if (label.isNullOrEmpty()) return key.uppercase()
         return if (label.any { it in 'a'..'z' || it in 'A'..'Z' }) label.uppercase() else label
+    }
+
+    /** 原始 tap.label（不做大写转换、无回退），未配置返回 null。 */
+    fun getKeyTapLabel(key: String, isAsciiMode: Boolean = false): String? {
+        val config = if (isAsciiMode) _keyGestureConfigEn.value else _keyGestureConfig.value
+        return config[key.lowercase()]?.tap?.label?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * 英文键盘的键帽主文案。
+     *
+     * 英文键盘不能直接用 [getKeyDisplayLabel]：它对含字母的 label 一律大写、无 label 时回退
+     * 按键 id 大写，非 shift 状态下会显示成 "Q"；所以这里默认用提交值（跟随 shift）。
+     * 但自定义键的 label 与提交值并不相同（如 `qqq: { label: "123", value: "mode_change_number" }`），
+     * 这种情况必须显示 label，否则键面会露出手势命令值。
+     */
+    internal fun asciiKeyFaceText(
+        tapLabel: String?,
+        rawCommitValue: String,
+        isShifted: Boolean,
+    ): String {
+        if (!tapLabel.isNullOrEmpty() && !tapLabel.equals(rawCommitValue, ignoreCase = true)) {
+            return tapLabel
+        }
+        return if (isShifted) rawCommitValue.uppercase() else rawCommitValue
     }
 
     fun getKeyCommitValue(key: String, isAsciiMode: Boolean = false): String {

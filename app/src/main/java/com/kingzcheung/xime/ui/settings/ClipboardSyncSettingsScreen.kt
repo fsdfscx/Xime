@@ -5,6 +5,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.withContext
 import com.kingzcheung.xime.p2p.P2pBridge
+import com.kingzcheung.xime.p2p.P2pPeers
 import com.kingzcheung.xime.clipboard.sync.ChannelPolicy
 
 import com.kingzcheung.xime.i18n.tr
@@ -101,7 +102,7 @@ fun ClipboardSyncSettingsContent(
     var pairedCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         pairedCount = withContext(Dispatchers.IO) {
-            runCatching { P2pBridge.peers(P2pBridge.dir(context)).size }.getOrDefault(0)
+            runCatching { P2pPeers.count(context) }.getOrDefault(0)
         }
     }
 
@@ -143,7 +144,7 @@ fun ClipboardSyncSettingsContent(
                 Text(
                     text = tr(R.string.s_tongbuyiguanbi_zaishangyiji_ji_5e4e4),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = settingsSecondaryColor()
                 )
             }
 
@@ -205,7 +206,7 @@ fun ClipboardSyncSettingsContent(
                         Text(
                             text = tr(R.string.s_shebeihulian_shuoming),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = settingsSecondaryColor()
                         )
                     }
                     Icon(
@@ -230,7 +231,7 @@ fun ClipboardSyncSettingsContent(
                                 Text(
                                     text = tr(R.string.s_weianzhuangjiantiebantongbucha_9bf61),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = settingsSecondaryColor()
                                 )
                                 Button(
                                     onClick = onNavigateToMarket,
@@ -342,7 +343,7 @@ private fun ChannelRow(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = settingsSecondaryColor()
             )
         }
     }
@@ -390,7 +391,7 @@ private fun CurrentServiceItem(
                 Text(
                     text = pluginInfo.description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = settingsSecondaryColor()
                 )
             }
             val ability = if (capabilities?.attachments == true) tr(R.string.s_wenziyutupian) else tr(R.string.s_jinwenzi)
