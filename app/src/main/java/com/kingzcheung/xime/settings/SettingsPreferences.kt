@@ -12,6 +12,8 @@ object SettingsPreferences {
     private const val KEY_CURRENT_SCHEMA_DUAL = "current_schema_dual"
     /** 启用方案列表（有序，逗号连接；schema id 为 [a-z0-9_] 无逗号），持久真相。 */
     private const val KEY_ENABLED_SCHEMAS = "enabled_schemas"
+    /** 用户主动关闭手写方案的标记。 */
+    private const val KEY_HANDWRITING_SCHEMA_DISABLED = "handwriting_schema_disabled"
     /** 当前活动方案包 id（单活动包模型）；null 表示用户主动卸载了所有包。 */
     private const val KEY_ACTIVE_PACKAGE_ID = "active_package_id"
     /** default.custom.yaml 的 schema_list 是否已迁移进 prefs（一次性）。 */
@@ -47,6 +49,7 @@ object SettingsPreferences {
     const val KEY_STT_ONLINE_PLUGIN_ID = "stt_online_plugin_id"
     const val KEY_STT_USE_LOCAL = "stt_use_local"
     const val KEY_STT_KEEP_ENGINE_ALIVE = "stt_keep_engine_alive"
+    const val KEY_STT_AUTO_PUNCTUATION = "stt_auto_punctuation"
     const val KEY_STT_DEBUG_RECORD = "stt_debug_record"
     
     /** 默认主题 ID，可从 xime.yaml 的 style.color_scheme 初始化。 */
@@ -59,6 +62,8 @@ object SettingsPreferences {
     
     const val KEY_LANDSCAPE_SPLIT_KEYBOARD_ENABLED = "landscape_split_keyboard_enabled"
     const val KEY_HARDWARE_KEYBOARD_DETECTION_ENABLED = "hardware_keyboard_detection_enabled"
+
+    const val KEY_INLINE_AUTOFILL_SUGGESTIONS_ENABLED = "inline_autofill_suggestions_enabled"
 
     private const val KEY_RIME_INSTALLATION_ID = "rime_installation_id"
 
@@ -95,6 +100,15 @@ object SettingsPreferences {
 
     fun setHardwareKeyboardDetectionEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_HARDWARE_KEYBOARD_DETECTION_ENABLED, enabled).apply()
+    }
+
+    fun isInlineAutofillSuggestionsEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_INLINE_AUTOFILL_SUGGESTIONS_ENABLED, true)
+
+    fun setInlineAutofillSuggestionsEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit()
+            .putBoolean(KEY_INLINE_AUTOFILL_SUGGESTIONS_ENABLED, enabled)
+            .apply()
     }
     
     private const val KEY_LAYOUT_PREFIX = "layout_pref_"
@@ -208,6 +222,14 @@ object SettingsPreferences {
     }
     
     /** 启用方案列表（有序，逗号连接；schema id 为 [a-z0-9_] 无逗号）。null = 从未写入。 */
+    /** 用户是否主动关闭过手写方案（关闭后不再按模型存在自动启用）。 */
+    fun isHandwritingSchemaDisabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_HANDWRITING_SCHEMA_DISABLED, false)
+
+    fun setHandwritingSchemaDisabled(context: Context, disabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_HANDWRITING_SCHEMA_DISABLED, disabled).apply()
+    }
+
     fun getEnabledSchemaList(context: Context): List<String>? {
         if (!getPrefs(context).contains(KEY_ENABLED_SCHEMAS)) return null
         return getPrefs(context).getString(KEY_ENABLED_SCHEMAS, "")
@@ -527,6 +549,18 @@ object SettingsPreferences {
 
     fun setSttKeepEngineAlive(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_STT_KEEP_ENGINE_ALIVE, enabled).apply()
+    }
+
+    /**
+     * 语音结果末尾是否自动补标点（默认开）。关闭后只做文本规整，
+     * 句末标点交给识别引擎或插件自己输出，适合聊天里一句一发不想要句号的场景。
+     */
+    fun isSttAutoPunctuation(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_STT_AUTO_PUNCTUATION, true)
+    }
+
+    fun setSttAutoPunctuation(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_STT_AUTO_PUNCTUATION, enabled).apply()
     }
 
     /** 是否把语音识别期间的录音写入文件（调试用）。 */

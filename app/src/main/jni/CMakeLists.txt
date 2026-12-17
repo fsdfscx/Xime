@@ -48,14 +48,8 @@ include(Boost)
 option(WITH_GFLAGS "Use gflags" OFF)
 option(WITH_GTEST "Use googletest" OFF)
 set(WITH_UNWIND "none" CACHE STRING "Enable libunwind support (values: none, unwind, libunwind)")
-add_subdirectory(librime/deps/glog)
-target_compile_options(glog_internal PRIVATE "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.")
 
-set(Glog_FOUND TRUE CACHE BOOL "" FORCE)
-set(Glog_INCLUDE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/librime/deps/glog/src" CACHE PATH "" FORCE)
-set(Glog_LIBRARY glog CACHE STRING "" FORCE)
-set(Glog_STATIC TRUE CACHE BOOL "" FORCE)
-
+# 上游已把日志后端从 glog 换成随库捆绑的 spdlog（deps/spdlog），不再需要 glog
 option(YAML_CPP_BUILD_TOOLS "" OFF)
 option(YAML_CPP_BUILD_TESTS "" OFF)
 option(YAML_CPP_INSTALL "" OFF)
@@ -161,63 +155,65 @@ include(Rime)
 # 编译 JNI 库
 add_subdirectory(librime_jni)
 
-# ONNX Runtime JNI 库
-set(ONNXRUNTIME_DIR "${CMAKE_SOURCE_DIR}/onnxruntime")
+# MNN：联想词预测推理（迁移期与 ONNX Runtime 并存，迁移完成后可下线 ORT 的联想法）
+# MNN 以源码内嵌（app/src/main/jni/MNN），只编译 CPU 后端的最小集合。
+set(MNN_SOURCE_DIR "${CMAKE_SOURCE_DIR}/MNN")
+if(EXISTS "${MNN_SOURCE_DIR}/CMakeLists.txt")
+    set(MNN_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(MNN_SEP_BUILD OFF CACHE BOOL "" FORCE)
+    set(MNN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    set(MNN_BUILD_CONVERTER OFF CACHE BOOL "" FORCE)
+    set(MNN_BUILD_DEMO OFF CACHE BOOL "" FORCE)
+    set(MNN_BUILD_TRAIN OFF CACHE BOOL "" FORCE)
+    set(MNN_BUILD_QUANTOOLS OFF CACHE BOOL "" FORCE)
+    set(MNN_BUILD_BENCHMARK OFF CACHE BOOL "" FORCE)
+    set(MNN_BUILD_LLM OFF CACHE BOOL "" FORCE)
+    # OpenCL（GPU）：默认关闭。实测三个模型 GPU 都更慢（联想 1.6→3.6ms、
+    # 手写 2.3→4.2ms、ASR encoder 18→900ms），且每个 .so 多 2.5MB、手写建 session
+    # 多 1.8s（OpenCL kernel 编译）。想复测把下面改成 ON（还需 AndroidManifest 里的
+    # uses-native-library 才能 dlopen 厂商 libOpenCL.so），后端开关见 mnn_backend.h。
+    set(MNN_OPENCL OFF CACHE BOOL "" FORCE)
+    set(MNN_VULKAN OFF CACHE BOOL "" FORCE)
+    set(MNN_USE_SSE OFF CACHE BOOL "" FORCE)
+    set(MNN_LOW_MEMORY ON CACHE BOOL "" FORCE)
+    set(MNN_JNI OFF CACHE BOOL "" FORCE)
+    # 官方 Android 建议：ARM82 开（precision=Low 时在 ARMv8.2+ 启用 fp16），日志走 logcat，
+    # bf16 不启用（本模型用不上，且会让包体变大）
+    set(MNN_ARM82 ON CACHE BOOL "" FORCE)
+    set(MNN_USE_LOGCAT ON CACHE BOOL "" FORCE)
+    set(MNN_SUPPORT_BF16 OFF CACHE BOOL "" FORCE)
+    add_subdirectory(MNN MNN_build)
 
-add_library(onnxruntime SHARED IMPORTED)
-set_target_properties(onnxruntime PROPERTIES
-    IMPORTED_LOCATION "${ONNXRUNTIME_DIR}/lib/${ANDROID_ABI}/libonnxruntime.so"
-    INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_DIR}/include"
-)
-
-add_library(onnx_env SHARED
-    onnx_env.cc
-    onnx_env.h
-)
-
-target_include_directories(onnx_env PRIVATE
-    ${ONNXRUNTIME_DIR}/include
-)
-
-target_link_libraries(onnx_env
-    onnxruntime
-    log
-)
-
-add_library(onnx_jni SHARED
-    onnx_jni.cc
-)
-
-target_include_directories(onnx_jni PRIVATE
-    ${ONNXRUNTIME_DIR}/include
-)
-
-target_link_libraries(onnx_jni
-    onnx_env
-    onnxruntime
-    log
-)
-
-target_link_options(onnx_jni PRIVATE "-Wl,-z,max-page-size=16384")
-
-# Handwriting ONNX JNI 库
-add_library(handwriting_jni SHARED
-    handwriting_jni.cc
-)
-
-target_include_directories(handwriting_jni PRIVATE
-    ${ONNXRUNTIME_DIR}/include
-)
-
-target_link_libraries(handwriting_jni
-    onnx_env
-    onnxruntime
-    log
-)
-
-target_link_options(handwriting_jni PRIVATE "-Wl,-z,max-page-size=16384")
+    add_library(mnn_jni SHARED
+        mnn_jni.cc
+        mnn_handwriting_jni.cc
+        mnn_channel_api.cc
+    )
+    target_include_directories(mnn_jni PRIVATE
+        ${MNN_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    target_compile_definitions(mnn_jni PRIVATE "XIME_MNN_OPENCL=$<BOOL:${MNN_OPENCL}>")
+    target_link_libraries(mnn_jni
+        MNN
+        log
+    )
+    target_link_options(mnn_jni PRIVATE "-Wl,-z,max-page-size=16384")
+else()
+    message(WARNING "MNN source not found at ${MNN_SOURCE_DIR}: mnn_jni 不产出，联想/手写走纯 Kotlin 兜底")
+endif()
 
 # 离线语音识别（zipformer2）：已集成进主版本，始终编译
+# ASR 的源码直接 include MNN 头文件并链接 MNN target，缺源码时下面 add_library 会
+# 编译失败；但更常见的是子模块在 configure 之后才初始化，导致 MNN target 从未创建，
+# 于是链接期只报一句 "unable to find library -lMNN"。这里提前失败，把原因说清楚。
+if(NOT EXISTS "${MNN_SOURCE_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR
+        "MNN 源码缺失（${MNN_SOURCE_DIR}），ASR 依赖它。"
+        "请先执行 `git submodule update --init --recursive app/src/main/jni/MNN`，"
+        "然后重新 configure（改动本文件或删除 app/.cxx 触发）。")
+endif()
+
 set(ASR_SRC_DIR "${CMAKE_SOURCE_DIR}")
 set(KNF_ROOT "${ASR_SRC_DIR}/third_party/knf")
 set(KNF_LOCAL_DIR "${KNF_ROOT}/kaldi-native-fbank-1.22.3")
@@ -227,17 +223,18 @@ add_subdirectory(${KNF_LOCAL_DIR} knf_build)
 add_library(asr_jni SHARED
     ${ASR_SRC_DIR}/asr/asr_jni.cc
     ${ASR_SRC_DIR}/asr/zipformer2_model.cc
+    ${ASR_SRC_DIR}/asr/tensor.cc
     ${ASR_SRC_DIR}/asr/feature_extractor.cc
     ${ASR_SRC_DIR}/asr/streaming_recognizer.cc
 )
 target_include_directories(asr_jni PRIVATE
-    ${ONNXRUNTIME_DIR}/include
+    ${MNN_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${KNF_LOCAL_DIR}
 )
+target_compile_definitions(asr_jni PRIVATE "XIME_MNN_OPENCL=$<BOOL:${MNN_OPENCL}>")
 target_link_libraries(asr_jni
-    onnxruntime
-    onnx_env
+    MNN
     kaldi-native-fbank-core
     log
 )

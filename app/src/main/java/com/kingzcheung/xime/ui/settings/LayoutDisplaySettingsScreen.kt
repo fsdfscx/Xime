@@ -21,7 +21,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -65,6 +64,10 @@ fun LayoutDisplaySettingsContent(
 
     var hardwareKeyboardDetection by remember {
         mutableStateOf(SettingsPreferences.isHardwareKeyboardDetectionEnabled(context))
+    }
+
+    var inlineAutofillSuggestionsEnabled by remember {
+        mutableStateOf(SettingsPreferences.isInlineAutofillSuggestionsEnabled(context))
     }
     var landscapeSplitKeyboard by remember {
         mutableStateOf(SettingsPreferences.isLandscapeSplitKeyboardEnabled(context))
@@ -142,6 +145,27 @@ fun LayoutDisplaySettingsContent(
 
             item {
                 SettingCard(
+                    title = tr(R.string.inline_autofill_suggestions_title),
+                    subtitle = tr(R.string.inline_autofill_suggestions_summary),
+                    onClick = {
+                        val enabled = !inlineAutofillSuggestionsEnabled
+                        inlineAutofillSuggestionsEnabled = enabled
+                        SettingsPreferences.setInlineAutofillSuggestionsEnabled(context, enabled)
+                    },
+                    trailing = {
+                        SettingSwitch(
+                            checked = inlineAutofillSuggestionsEnabled,
+                            onCheckedChange = { enabled ->
+                                inlineAutofillSuggestionsEnabled = enabled
+                                SettingsPreferences.setInlineAutofillSuggestionsEnabled(context, enabled)
+                            }
+                        )
+                    }
+                )
+            }
+
+            item {
+                SettingCard(
                     title = tr(R.string.s_hengpingshiyongfentijianpan),
                     onClick = {
                         val enabled = !landscapeSplitKeyboard
@@ -194,7 +218,7 @@ fun LayoutDisplaySettingsContent(
                                 .qwertyLetterSizePercent(letterSizeLevel) / 100f
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Slider(
+                        XimeSlider(
                             value = letterSizeLevel.toFloat(),
                             onValueChange = { letterSizeLevel = it.roundToInt() },
                             onValueChangeFinished = {
@@ -220,7 +244,7 @@ fun LayoutDisplaySettingsContent(
                             showComments = showComments,
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Slider(
+                        XimeSlider(
                             value = candidateTextSize,
                             onValueChange = { candidateTextSize = it },
                             onValueChangeFinished = {
@@ -262,7 +286,7 @@ fun LayoutDisplaySettingsContent(
                     title = tr(R.string.s_meiyehouxuancishu),
                     value = tr(R.string.s_ge, pageSize.roundToInt()),
                     content = {
-                        Slider(
+                        XimeSlider(
                             value = pageSize,
                             onValueChange = { pageSize = it },
                             onValueChangeFinished = {

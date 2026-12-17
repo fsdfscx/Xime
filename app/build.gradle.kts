@@ -51,9 +51,8 @@ android {
         applicationId = "com.kingzcheung.xime"
         minSdk = 28
         targetSdk = 35
-        versionCode = 20261129
-        versionName = "3.6.0-alpha.4"
-
+        versionCode = 20261208
+        versionName = "3.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -72,6 +71,9 @@ android {
                 } else {
                     keystoreProperties.getProperty("keyBase64")?.let { keyBase64 ->
                         val ks = File(layout.buildDirectory.get().asFile, "release-keystore.jks")
+                        // 干净仓库（CI 首次 checkout）里 app/build 还不存在，
+                        // 直接写入会抛 FileNotFoundException，构建在配置阶段就失败。
+                        ks.parentFile?.mkdirs()
                         ks.writeBytes(Base64.getDecoder().decode(keyBase64.replace("\n", "").trim()))
                         ks
                     }
@@ -134,7 +136,8 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/jni/CMakeLists.txt")
-            version = "3.22.1"
+            // librime 上游 CMakeLists 要求 >= 3.25，SDK 里随 AGP 自带的是 3.22.1
+            version = "3.30.3"
         }
     }
 
@@ -206,7 +209,7 @@ dependencies {
     implementation(libs.material)
 
     // Kotlin stdlib - CRITICAL for plugin compatibility
-    implementation("org.jetbrains.kotlin:kotlin-stdlib:2.4.21")
+    implementation("org.jetbrains.kotlin:kotlin-stdlib:2.5.0")
     implementation(libs.kotlinx.coroutines.core)
 
     // Jetpack Compose
@@ -235,6 +238,7 @@ dependencies {
 
     // Coil (Image Loading)
     implementation(libs.coil)
+    implementation(libs.coil.svg)
 
     // OkHttp for WebSocket and model download
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
@@ -256,8 +260,8 @@ dependencies {
     implementation("com.google.zxing:core:3.5.4")
 
     // Ktor embedded server for wireless import
-    implementation("io.ktor:ktor-server-core:3.6.1")
-    implementation("io.ktor:ktor-server-cio:3.6.1")
+    implementation("io.ktor:ktor-server-core:3.6.2")
+    implementation("io.ktor:ktor-server-cio:3.6.2")
     implementation(libs.kotlinx.serialization.json)
 
     // Room 3.0 (SQLite)
@@ -275,7 +279,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.core)
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
-    testImplementation("org.mockito:mockito-core:5.24.0")
+    testImplementation("org.mockito:mockito-core:5.25.0")
     testImplementation("org.mockito.kotlin:mockito-kotlin:6.4.0")
     // JVM 单测使用真实 org.json 实现（android.jar 内为抛异常的 stub）
     testImplementation("org.json:json:20240303")

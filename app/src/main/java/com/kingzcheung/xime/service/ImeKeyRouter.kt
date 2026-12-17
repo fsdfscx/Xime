@@ -10,6 +10,7 @@ import com.kingzcheung.xime.correction.KeyTapLogger
 import com.kingzcheung.xime.keyboard.OverlayRoute
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
+import com.kingzcheung.xime.rime.t9CommitText
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState
 import com.kingzcheung.xime.ui.keyboard.isT9Schema
@@ -43,10 +44,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
         afterUpdate: (suspend () -> Unit)? = null,
     ) {
         val transformed = service.candidateTransform.transformFor(result)
-        // 会话日志：记录本键处理后的组合快照（输入串/候选/上屏增量），供离线重建纠错标签
+        // 会话日志：记录本键处理后的组合快照（编码/上屏长度/候选纠错标记），供离线重建纠错标签
         KeyTapLogger.recordComposition(
-            result.inputText, result.preeditText, result.committedText, result.isAsciiMode,
-            result.candidates.map { it.text to it.comment }
+            result.inputText,
+            result.committedText.length,
+            result.isAsciiMode,
+            result.candidates.map { it.comment == CORRECTION_COMMENT },
         )
 
         // 邻键误触纠错：把按键几何先验与当前组合编码对齐后送入 librime 插件
@@ -796,9 +799,12 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
     private suspend fun commitComposingInput(candState: CandidateState, schemaId: String) {
         val isT9 = isT9Schema(schemaId)
         val input = if (isT9 && candState.preeditText.isNotEmpty()) {
-            // preedit 是展示形态：rime 用空格渲染音节边界（"kong kong"）、分词键为 '。
-            // 回车上屏的是原始编码，须去掉分隔符（→"kongkong"），空格分隔符不属于用户输入。
-            candState.preeditText.replace(" ", "").replace("'", "")
+            // 展示用 preedit 会被方案提示/声调污染，不能直接提交。提交文本来自
+            // partial 累积 + Rime composition 的纯编码（script text）。
+            t9CommitText(
+                service.t9PartialSegments.map { it.text },
+                service.rimeEngine.getCompositionCommitCode(),
+            )
         } else {
             service.rimeEngine.getInput()
         }
