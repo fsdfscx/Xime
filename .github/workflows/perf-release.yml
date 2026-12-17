@@ -45,29 +45,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build
 
-      - name: Cache native deps
-        uses: actions/cache@v6
-        with:
-          path: |
-            app/src/main/jni/onnxruntime
-            app/src/main/jniLibs/**/libonnxruntime.so
-          # v2：旧缓存可能只含空目录，导致 downloadOnnx 判定 UP-TO-DATE 但缺头文件
-          key: native-${{ runner.os }}-v2-${{ hashFiles('app/build-logic/tasks-native.gradle.kts') }}
-          restore-keys: |
-            native-${{ runner.os }}-v2-
-
-      - name: Download native deps (ONNX Runtime)
-        run: ./gradlew downloadOnnx --no-daemon --refresh-dependencies
-
-      - name: Verify ONNX Runtime headers
+      - name: Verify MNN submodule
+        # 推理后端已改为源码内嵌的 MNN 子模块（不再下载预编译的 ONNX Runtime）
         run: |
-          HDR=app/src/main/jni/onnxruntime/include/onnxruntime_c_api.h
-          if [ ! -f "$HDR" ]; then
-            echo "::warning::ONNX 头文件缺失（缓存不完整），强制重新下载"
-            rm -rf app/src/main/jni/onnxruntime
-            ./gradlew downloadOnnx --no-daemon --rerun-tasks
+          if [ ! -f app/src/main/jni/MNN/CMakeLists.txt ]; then
+            echo "::error::MNN 子模块缺失：checkout 必须带 submodules: recursive"
+            exit 1
           fi
-          test -f "$HDR"
 
       - name: Cache CMake build
         uses: actions/cache@v6
